@@ -283,7 +283,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val hazardLabels = setOf("person", "car", "bus", "truck", "motorcycle", "bicycle", "chair", "couch", "bed", "dining table", "toilet")
 
                         for (i in scores.indices) {
-                            if (scores[i] > 0.35f) {
+                            if (scores[i] > 0.48f) {
                                 var label = if (classes[i].toInt() in labels.indices) labels[classes[i].toInt()] else "Obstacle"
                                 if (label == "???") label = "Obstacle"
                                 
@@ -337,6 +337,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun setupSpeechRecognizer() {
+        Log.d("BLA_DEBUG", "WAKE_LISTENER_STARTED")
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 isSpeechListening = true
@@ -353,17 +354,54 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             override fun onError(error: Int) {
                 isSpeechListening = false
-                if (isAliaActive) startListening()
+                if (tts?.isSpeaking != true) {
+                    Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 1000)
+                }
             }
             override fun onResults(results: Bundle?) {
                 isSpeechListening = false
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!matches.isNullOrEmpty()) {
-                    val spokenText = matches[0]
-                    runOnUiThread { tvAliaTranscription.text = spokenText }
-                    processAliaCommand(spokenText.lowercase(Locale.getDefault()))
-                } else if (isAliaActive) {
-                    startListening()
+                    val rawText = matches[0].lowercase(Locale.getDefault())
+                    Log.d("BLA_DEBUG", "RECOGNIZED_COMMAND: $rawText")
+                    
+                    if (!isAliaActive) {
+                        val isWakeWord = rawText.contains("alia") || rawText.contains("aliya") || rawText.contains("hey alia") || rawText.contains("hello alia")
+                        if (isWakeWord) {
+                            Log.d("BLA_DEBUG", "WAKE_WORD_DETECTED")
+                            Log.d("BLA_DEBUG", "ALIA_ACTIVATION_CALLBACK")
+                            activateAlia()
+                            Log.d("BLA_DEBUG", "ALIA_SCREEN_OPENED")
+                            
+                            val cleaned = rawText.replace("hey", "").replace("hello", "").replace("alia", "").replace("aliya", "").replace("start", "").trim()
+                            if (cleaned.isNotEmpty()) {
+                                Log.d("BLA_DEBUG", "DETECTED_INTENT: $cleaned")
+                                processAliaCommand(cleaned)
+                            } else {
+                                speakWithAlia("Yes, I'm listening.", "WAKE_ACK")
+                            }
+                        } else {
+                            if (tts?.isSpeaking != true) {
+                                Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 1000)
+                            }
+                        }
+                    } else {
+                        runOnUiThread { tvAliaTranscription.text = rawText }
+                        if (rawText.contains("quit") || rawText.contains("close") || rawText.contains("resume navigation")) {
+                            deactivateAlia()
+                            speakWithAlia("Resuming navigation.", "RESUME_NAV")
+                            if (tts?.isSpeaking != true) {
+                                Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 2000)
+                            }
+                        } else {
+                            Log.d("BLA_DEBUG", "DETECTED_INTENT: $rawText")
+                            processAliaCommand(rawText)
+                        }
+                    }
+                } else {
+                    if (tts?.isSpeaking != true) {
+                        Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 1000)
+                    }
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {}
@@ -372,6 +410,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun processAliaCommand(text: String) {
+        val isPhoneFinderActive = phoneRecoveryManager.isRecoveryActive()
+        val isCancelPhoneFinder = text.contains("i found my phone") || text.contains("i got my phone") || 
+                                  text.contains("yes, i found my phone") || text.contains("i have found my phone") ||
+                                  text.contains("i found it") || text.contains("i got it") || 
+                                  text.contains("i have my phone now") || text.contains("stop ringing") || 
+                                  text.contains("stop vibrating") || text.contains("stop the alarm") || 
+                                  text.contains("turn off the alarm") || text.contains("cancel phone finder")
+
+        if (isPhoneFinderActive && isCancelPhoneFinder) {
+            deactivateAlia()
+            runOnUiThread { cardPhoneRecovery.visibility = View.GONE }
+            val msg = phoneRecoveryManager.stopRecoveryMode()
+            speakWithAlia(msg, "RECOVERY_STOP")
+            return
+        }
+
         if (isWaitingForDestination) {
             isWaitingForDestination = false
             uberDestination = text
@@ -398,35 +452,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text.contains("finish mapping") || text.contains("finish house mapping") -> {
                 indoorMappingManager.finishMapping { msg -> speakWithAlia(msg, "INDOOR_MAP_FINISH") }
             }
-            text.contains("map") || text.contains("open map") || text.contains("show map") || text.contains("expand map") -> {
+            text.contains("open alia maps") || text.contains("internal map") -> {
                 cardMapPanel.visibility = View.VISIBLE
                 aliaMapView.visibility = View.VISIBLE
                 speakWithAlia("Alia Maps is ready. Where would you like to go?", "MAPS_PROMPT")
             }
+            text.contains("open google maps") || text.contains("open maps") || text.contains("start google maps") -> {
+                Log.d("BLA_DEBUG", "GOOGLE_MAPS_LAUNCH_REQUESTED")
+                launchGoogleMapsApp()
+            }
             text.contains("take me to") || text.contains("navigate to") || text.contains("i want to go to") || text.contains("find the nearest") -> {
-                deactivateAlia()
                 val dest = extractOutdoorDestination(text)
                 if (dest.isNotEmpty()) {
-                    runOnUiThread {
-                        cardMapPanel.visibility = View.VISIBLE
-                        aliaMapView.visibility = View.VISIBLE
-                        tvMapDestination.text = "Destination: $dest"
-                        tvMapInstruction.text = outdoorNavigationManager.getNextTurnInstruction()
-                        tvMapDistance.text = "Calculating route..."
-                    }
-                    outdoorNavigationManager.startInAppWalkingNavigation(dest) { responseMsg ->
-                        speakWithAlia(responseMsg, "NAV_START")
-                        runOnUiThread {
-                            tvMapDistance.text = outdoorNavigationManager.getRemainingDistanceText()
-                            tvMapInstruction.text = outdoorNavigationManager.getNextTurnInstruction()
-                        }
-                    }
-                    outdoorNavigationManager.fetchOfflineSignals { sigMsg, pedMsg ->
-                        runOnUiThread {
-                            tvSignalStatus.text = sigMsg
-                            tvPedestrianSignal.text = pedMsg
-                        }
-                    }
+                    launchGoogleMapsNavigation(dest)
                 } else {
                     speakWithAlia("Where would you like to go?", "MAPS_PROMPT")
                 }
@@ -493,7 +531,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text.contains("stop") || text.contains("cancel") || text.contains("dismiss") -> {
                 speakWithAlia("Okay, stopping.", "ALIA_DISMISS")
             }
-            else -> describeScene(text)
+            else -> {
+                if (text.contains("what can you do") || text.contains("help")) {
+                    speakWithAlia("I am Alia, your spatial and navigation assistant. I can help you navigate, identify currency, read signs, find your phone, and connect with volunteers.", "HELP_INFO")
+                } else if (text.contains("joke")) {
+                    speakWithAlia("Why did the blind person use the navigation assistant? To find their way with confidence!", "JOKE")
+                } else {
+                    speakWithAlia("I didn't quite catch that. You can ask me to navigate, describe surroundings, identify currency, or find your phone.", "UNKNOWN_QUERY")
+                }
+            }
         }
     }
 
@@ -686,12 +732,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun startListening() {
         if (isSpeechListening) return 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
         
         runOnUiThread { 
             try {
+                Log.d("BLA_DEBUG", "SPEECH_RECOGNITION_STARTED")
                 speechRecognizer?.startListening(intent)
             } catch (e: Exception) {
                 isSpeechListening = false
@@ -861,6 +910,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             })
+        }
+    }
+
+    private fun launchGoogleMapsNavigation(destination: String) {
+        deactivateAlia()
+        val gmmIntentUri = android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query=${android.net.Uri.encode(destination)}&travelmode=walking")
+        val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTI_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        }
+        try {
+            speakWithAlia("Opening Google Maps walking directions for $destination.", "MAPS_LAUNCH")
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    startActivity(mapIntent)
+                } catch (e: Exception) {
+                    val browserIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri)
+                    startActivity(browserIntent)
+                }
+            }, 1000)
+        } catch (e: Exception) {
+            speakWithAlia("Google Maps is not installed or unavailable.", "MAPS_ERROR")
         }
     }
 

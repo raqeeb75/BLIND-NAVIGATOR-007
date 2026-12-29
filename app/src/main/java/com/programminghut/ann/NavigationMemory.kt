@@ -24,7 +24,7 @@ class NavigationMemory {
     )
 
     private val trackedItems = mutableMapOf<String, TrackedObstacle>()
-    private val PERSISTENCE_MS = 2500L 
+    private val PERSISTENCE_MS = 1200L 
     private val IOU_THRESHOLD = 0.35f
     private val MIN_CONFIRMATION_FRAMES = 2
     
