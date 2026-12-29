@@ -16,21 +16,26 @@ class DepthEstimator {
 
     private val defaultHeightFeet = 3.5f
     private val distanceHistory = mutableMapOf<String, MutableList<Float>>()
-    private val WINDOW_SIZE = 4 // Smaller window for faster response in tight spaces
+    private val WINDOW_SIZE = 4 
 
     fun estimateDistance(label: String, rect: RectF): Float {
         val objectHeightInImage = rect.height().coerceAtLeast(0.01f)
-        val knownHeight = realWorldHeightsFeet[label] ?: defaultHeightFeet
+        var knownHeight = realWorldHeightsFeet[label] ?: defaultHeightFeet
         
+        // Account for seated / bending persons (smaller vertical height in image relative to width)
+        if (label == "person") {
+            val aspectRatio = rect.height() / (rect.width().coerceAtLeast(0.01f))
+            if (aspectRatio < 1.6f) {
+                knownHeight = 3.2f // Seated or bending person
+            }
+        }
+
         // Calibrated Focal Constant for standard mobile camera
         val K = 1.48f 
-        
         val rawDistance = (knownHeight * K) / objectHeightInImage
-        
-        // Compensate for camera tilt
         val tiltCompensation = 0.92f 
         
-        return getSmoothedDistance(label, rawDistance * tiltCompensation)
+        return getSmoothedDistance(label, rawDistance * tiltCompensation).coerceIn(0.5f, 25.0f)
     }
 
     private fun getSmoothedDistance(id: String, distance: Float): Float {

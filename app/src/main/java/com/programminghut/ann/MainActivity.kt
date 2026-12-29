@@ -311,7 +311,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val plan = pathPlanner.planPath(trackedObstacles, surfaceState)
                         latestPlan = plan
 
-                        val isAliaBusy = isAliaActive || (tts?.isSpeaking == true) || (aliaUi.visibility == View.VISIBLE)
+                        val isAliaBusy = isAliaActive || (aliaUi.visibility == View.VISIBLE)
                         val primaryObstacle = trackedObstacles.maxByOrNull { it.riskScore }
                         
                         guidanceManager.provideGuidance(plan, primaryObstacle, trackedObstacles, prediction, isBlocked, currentDetectedRoom, isAliaBusy)

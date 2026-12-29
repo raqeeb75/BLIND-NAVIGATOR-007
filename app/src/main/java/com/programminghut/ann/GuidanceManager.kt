@@ -61,10 +61,10 @@ class GuidanceManager(private val tts: TextToSpeech?) {
         // Note: Even if Alia is busy, we allow extreme emergency "STOP" alerts if preferred.
         // However, per request to focus on agent, we can silence these too if isUserTalking is true.
         if (plan.isCollisionImminent || plan.suggestedAction == Action.STOP_IMMEDIATELY) {
-            if (isUserTalking) return // Fully silence navigation to focus on Alia
-
             val stopMessage = if (primaryObstacle == null) {
-                "STOP. Wall ahead."
+                "STOP. Obstacle ahead."
+            } else if (primaryObstacle.label == "person") {
+                "STOP. Person ahead."
             } else {
                 val label = primaryObstacle.label
                 val direction = getDirectionText(primaryObstacle.rect)
